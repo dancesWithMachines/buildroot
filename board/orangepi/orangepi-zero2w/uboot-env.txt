@@ -1,0 +1,4 @@
+bootdelay=1
+loadaddr=0x44000000
+bootargs=console=ttyS0,115200 earlyprintk
+bootcmd=sf probe; sf read ${loadaddr} 0x100000 0xF00000; bootm ${loadaddr}

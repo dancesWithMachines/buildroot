@@ -1,0 +1,50 @@
+From 2b449a0fb0f097b5a4bdb054fcad69c1cdd5603a Mon Sep 17 00:00:00 2001
+From: Mateusz Kusiak <timax2@wp.pl>
+Date: Sun, 24 May 2026 19:36:27 +0200
+Subject: [PATCH] OPI zero2w: Enable USB ports on extension board
+
+This commit enables usb ports on the official extension board for Orange
+Pi zero 2w.
+
+Signed-off-by: Mateusz Kusiak <timax2@wp.pl>
+---
+ .../allwinner/sun50i-h618-orangepi-zero2w.dts   | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/allwinner/sun50i-h618-orangepi-zero2w.dts b/arch/arm64/boot/dts/allwinner/sun50i-h618-orangepi-zero2w.dts
+index 6a4f0da97233..6af91415af9d 100644
+--- a/arch/arm64/boot/dts/allwinner/sun50i-h618-orangepi-zero2w.dts
++++ b/arch/arm64/boot/dts/allwinner/sun50i-h618-orangepi-zero2w.dts
+@@ -63,6 +63,21 @@ &ehci1 {
+ };
+ 
+ /* USB 2 & 3 are on the FPC connector (or the exansion board) */
++&ehci2 {
++	status = "okay";
++};
++
++&ohci2 {
++	status = "okay";
++};
++
++&ehci3 {
++	status = "okay";
++};
++
++&ohci3 {
++	status = "okay";
++};
+ 
+ &mmc0 {
+ 	cd-gpios = <&pio 5 6 GPIO_ACTIVE_LOW>;	/* PF6 */
+@@ -177,5 +192,7 @@ &usbotg {
+ 
+ &usbphy {
+ 	usb1_vbus-supply = <&reg_vcc5v>;
++	usb2_vbus-supply = <&reg_vcc5v>;
++	usb3_vbus-supply = <&reg_vcc5v>;
+ 	status = "okay";
+ };
+-- 
+2.47.3
+

@@ -1,0 +1,125 @@
+#!/bin/sh
+#
+# S99mdboot_armbian - mdboot's default action.
+#
+# Assembles the USB RAID array and kexecs into the Armbian system that lives
+# on it.  Runs last in rcS: on success the board is replaced by Armbian and
+# never returns here; on any failure it logs the reason and returns, so the
+# normal mdboot console login comes up for debugging.
+#
+# Progress is reported to the kernel log (/dev/kmsg) with an "mdboot_armbian:"
+# prefix so it interleaves with kernel output on the serial console.
+#
+# Escape hatch: add "mdboot.noboot" to mdboot's kernel cmdline to skip the
+# auto-boot and stay in mdboot.
+
+PREFIX="mdboot_armbian"
+MNT=/mnt
+DTB_NAME="sun50i-h618-orangepi-zero2w.dtb"
+ARRAY_TIMEOUT=60        # seconds to wait for the RAID array to start
+PART_TIMEOUT=10         # seconds to wait for the array's partition node
+
+log()  { echo "$PREFIX: $*" > /dev/kmsg 2>/dev/null; }
+fail() { log "ERROR: $*"; log "auto-boot aborted - staying in mdboot."; exit 1; }
+now()  { cut -d. -f1 /proc/uptime; }
+
+mdboot_armbian_start() {
+	# Optional escape hatch.
+	case " $(cat /proc/cmdline 2>/dev/null) " in
+		*" mdboot.noboot "*)
+			log "mdboot.noboot on cmdline - skipping auto-boot."
+			exit 0 ;;
+	esac
+
+	# 1. Poll /dev for member disks and assemble the array incrementally.
+	log "Waiting for devices to appear."
+	tried=" "
+	deadline=$(( $(now) + ARRAY_TIMEOUT ))
+	mdarr=""
+	while :; do
+		for dev in /dev/sd[a-z]; do
+			[ -b "$dev" ] || continue
+			case "$tried" in *" $dev "*) continue ;; esac
+			tried="$tried$dev "
+			log "New disk $dev - running mdadm --incremental."
+			out=$(mdadm --incremental "$dev" 2>&1)
+			[ -n "$out" ] && log "mdadm: $out"
+		done
+
+		# /proc/mdstat lists an array as "active" only once it has started.
+		mdarr=$(awk '/^md[0-9]+ : active/ { print $1; exit }' /proc/mdstat 2>/dev/null)
+		[ -n "$mdarr" ] && break
+
+		[ "$(now)" -ge "$deadline" ] && fail "timed out waiting for the RAID array to start."
+		sleep 0.1
+	done
+	log "RAID array /dev/$mdarr started."
+
+	# 2. Wait for the array's partition node, then mount it.
+	part="/dev/${mdarr}p1"
+	log "Waiting for partition $part."
+	deadline=$(( $(now) + PART_TIMEOUT ))
+	while [ ! -b "$part" ]; do
+		[ "$(now)" -ge "$deadline" ] && fail "partition $part never appeared."
+		sleep 0.1
+	done
+
+	mkdir -p "$MNT"
+	log "Mounting $part at $MNT (read-only)."
+	mount -o ro "$part" "$MNT" || fail "could not mount $part at $MNT."
+
+	# 3. Resolve the root device spec.
+	# busybox blkid comes up empty on this md device, so trust what Armbian
+	# itself recorded in armbianEnv.txt; fall back to the device node.
+	env_file="$MNT/boot/armbianEnv.txt"
+	rootspec=$(sed -n 's/^rootdev=//p' "$env_file" 2>/dev/null)
+	rootfstype=$(sed -n 's/^rootfstype=//p' "$env_file" 2>/dev/null)
+	[ -z "$rootfstype" ] && rootfstype=ext4
+	if [ -n "$rootspec" ]; then
+		log "Root device (from armbianEnv.txt): $rootspec"
+	else
+		rootspec="$part"
+		log "armbianEnv.txt had no rootdev; falling back to $rootspec."
+	fi
+
+	# 4. Locate kernel + initrd (and the dtb, for reporting only).
+	kernel=$(ls -1 "$MNT"/boot/vmlinuz-* 2>/dev/null | sort -V | tail -n1)
+	[ -f "$kernel" ] || fail "no kernel (vmlinuz-*) found in $MNT/boot."
+	kver=${kernel##*/vmlinuz-}
+	initrd="$MNT/boot/initrd.img-$kver"
+	[ -f "$initrd" ] || fail "no initrd.img-$kver in $MNT/boot."
+	dtb="$MNT/boot/dtb/allwinner/$DTB_NAME"
+	log "Kernel: $kernel"
+	log "Initrd: $initrd"
+	if [ -f "$dtb" ]; then
+		log "DTB found: $dtb"
+		log "WARNING: this DTB will be IGNORED - kexec_file_load reuses mdboot's"
+		log "         running device tree, not a supplied --dtb."
+	fi
+
+	# 5. Stage the Armbian kernel via kexec_file_load.
+	cmdline="root=$rootspec rootwait rootfstype=$rootfstype ro console=ttyS0,115200"
+	log "Loading Armbian kernel (kexec_file_load)."
+	log "cmdline: $cmdline"
+	# --dtb is intentionally omitted: kexec_file_load ignores it (it reuses the
+	# running DT) and some kexec-tools builds reject it.  To pass it anyway add:
+	#     --dtb="$dtb"
+	kexec -s -l "$kernel" --initrd="$initrd" --command-line="$cmdline" \
+		|| fail "kexec_file_load (kexec -s -l) failed."
+
+	# 6. Hand off.
+	log "Syncing filesystems."
+	sync
+	log "Unmounting $MNT."
+	umount "$MNT" 2>/dev/null || log "WARNING: umount $MNT failed; continuing."
+	log "Booting Armbian now (kexec -e)."
+	kexec -e
+	fail "kexec -e returned - Armbian did not boot."
+}
+
+case "$1" in
+	start|"") mdboot_armbian_start ;;
+	stop)     : ;;
+	restart)  : ;;
+	*) echo "Usage: $0 {start|stop|restart}" >&2; exit 1 ;;
+esac

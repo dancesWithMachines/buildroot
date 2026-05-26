@@ -1,0 +1,64 @@
+/dts-v1/;
+
+/ {
+	description = "mdboot FIT image (kernel + DTB + initramfs)";
+	#address-cells = <1>;
+
+	images {
+		kernel {
+			description = "Linux kernel (mdboot)";
+			data = /incbin/("Image.gz");
+			type = "kernel";
+			arch = "arm64";
+			os = "linux";
+			compression = "gzip";
+			load = <0x40080000>;
+			entry = <0x40080000>;
+			hash-1 {
+				algo = "sha256";
+			};
+		};
+
+		fdt {
+			description = "Orange Pi Zero 2W device tree";
+			data = /incbin/("allwinner/sun50i-h618-orangepi-zero2w.dtb");
+			type = "flat_dt";
+			arch = "arm64";
+			compression = "none";
+			load = <0x46000000>;
+			hash-1 {
+				algo = "sha256";
+			};
+		};
+
+		ramdisk {
+			description = "mdboot initramfs";
+			data = /incbin/("rootfs.cpio.gz");
+			type = "ramdisk";
+			arch = "arm64";
+			os = "linux";
+			/*
+			 * "none" = U-Boot copies the (gzipped) cpio verbatim;
+			 * the kernel decompresses the initramfs itself.
+			 * U-Boot never decompresses ramdisks - see
+			 * boot/image-fit.c, IH_TYPE_RAMDISK is excluded.
+			 */
+			compression = "none";
+			load = <0x46200000>;
+			hash-1 {
+				algo = "sha256";
+			};
+		};
+	};
+
+	configurations {
+		default = "conf";
+
+		conf {
+			description = "mdboot: kernel + dtb + initramfs";
+			kernel = "kernel";
+			fdt = "fdt";
+			ramdisk = "ramdisk";
+		};
+	};
+};
